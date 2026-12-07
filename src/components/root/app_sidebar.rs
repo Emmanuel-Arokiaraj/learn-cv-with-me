@@ -71,6 +71,22 @@ pub fn AppSidebar() -> Element {
                         }
                     }
                 }
+
+                SidebarGroup { 
+                    SidebarGroupLabel { "2. Image Processing" }
+                    SidebarMenu { 
+                        SidebarMenuItem {
+                            SidebarMenuButton {
+                                is_active: active_route == (Route::ImageClassificationPage {}),
+                                as: move |attributes: Vec<Attribute>| rsx! {
+                                    Link { to: Route::ImageClassificationPage {}, attributes: attributes,
+                                        span { "Image Classification" }
+                                    }
+                                },
+                            }
+                        }
+                    }
+                }
             }
             SidebarFooter {
                 ThemeSwitcher { open_up: true }

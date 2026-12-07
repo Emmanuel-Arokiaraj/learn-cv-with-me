@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 use pages::{
     home::HomePage, image_formats::ImageFormatsPage,
     image_operations::ImageOperationsPage, video_formats::VideoFormatsPage,
+    image_classification::ImageClassificationPage,
 };
 
 #[derive(Debug, Clone, Routable, PartialEq)]
@@ -24,6 +25,9 @@ pub enum Route {
 
     #[route("/video-formats")]
     VideoFormatsPage {},
+
+    #[route("/image-classification")]
+    ImageClassificationPage {},
 }
 
 // Client Side
