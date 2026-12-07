@@ -27,9 +27,10 @@
 
   // ---------- state ----------
   const S = {
-    bound: false, token: 0, img: null, quality: 50, chroma: 1, sub: "420", chan: "Y", view: "orig",
+    bound: false, token: 0, root: null, img: null, quality: 50, chroma: 1, sub: "420", chan: "Y", view: "orig",
     blk: { x: 0, y: 0 }, uv: [1, 0], pix: [0, 0], enc: null, anim: { zz: 0, rle: 0, huff: 0, dpcm: 0, q: 0, blk: 0, dct: 0, px: 0 }, raf: 0,
   };
+  const isActiveRoot = (root = S.root) => !!root && root.isConnected && $("jpeg-root") === root;
 
   // ---------- color ----------
   const rgb2ycc = (r, g, b) => [
@@ -516,7 +517,24 @@
   }
   function blockSymbols() { const { q } = blockData(); return symbolsOfBlock(q, prevDC()); }
   function renderRle(animate) {
-    const sy = blockSymbols(), { q } = blockData(), list = $("rle-list"), tok = ++S.anim.rle; list.replaceChildren();
+    if (!isActiveRoot()) return;
+    const list = $("rle-list"); if (!list) return;
+    const sy = blockSymbols(), { q } = blockData(), tok = ++S.anim.rle; list.replaceChildren();
+    const walk = $("rle-walk"); if (walk) walk.replaceChildren();
+    let scan = 1;
+    sy.ac.forEach((a) => {
+      const item = document.createElement("div"); item.className = "rle-walk-item" + (a.zrl ? " zrl" : "");
+      const zeroes = a.zrl ? 16 : a.run;
+      const value = a.zrl ? "ZRL" : a.eob ? "EOB" : String(a.amp);
+      item.innerHTML = `<small>AC ${scan}–${scan + zeroes}</small><div class="rle-coeffs">${Array.from({length: Math.min(zeroes, 8)}, () => '<i class="zero">0</i>').join("")}${zeroes > 8 ? `<b>… +${zeroes - 8}</b>` : ""}<i class="${a.zrl || a.eob ? "marker" : "value"}">${value}</i></div><strong>${a.zrl ? "ZRL · 16 zeros" : a.eob ? "EOB · remaining zeros" : `(${a.run}, ${a.size})`}</strong>${!a.zrl && !a.eob ? `<code>${ampBits(a.amp, a.size) || "0"}</code>` : ""}`;
+      walk?.appendChild(item); scan += zeroes + (a.zrl || a.eob ? 0 : 1);
+    });
+    if (sy.eob) {
+      const tail = 63 - sy.last;
+      const item = document.createElement("div"); item.className = "rle-walk-item eob";
+      item.innerHTML = `<small>AC ${scan}–63</small><div class="rle-coeffs"><i class="marker">… ${tail} trailing zeros</i></div><strong>EOB · (0, 0)</strong>`;
+      walk?.appendChild(item);
+    }
     const rows = [];
     rows.push(`<span>DC</span><span>DIFF = ${sy.dc.diff}</span><span>size ${sy.dc.size}</span><span>amp ${ampBits(sy.dc.diff, sy.dc.size) || "—"}</span>`);
     let k = 1; for (const a of sy.ac) {
@@ -525,13 +543,14 @@
     }
     const tail = 63 - sy.last; void q;
     if (sy.eob) rows.push(`<span>EOB</span><span>${tail} trailing zeros</span><span>(0, 0)</span><span>—</span>`);
-    (async () => { for (let i = 0; i < rows.length; i++) { if (tok !== S.anim.rle) return; const d = document.createElement("div"); d.className = "rle-row" + (rows[i].startsWith("<span>EOB") ? " eob" : ""); if (!animate) d.style.animationDuration = "0s"; d.innerHTML = rows[i]; list.appendChild(d); if (animate) await sleep(220); } })();
+    (async () => { for (let i = 0; i < rows.length; i++) { if (tok !== S.anim.rle || !isActiveRoot()) return; const d = document.createElement("div"); d.className = "rle-row" + (rows[i].startsWith("<span>EOB") ? " eob" : ""); if (!animate) d.style.animationDuration = "0s"; d.innerHTML = rows[i]; list.appendChild(d); if (animate) await sleep(220); } })();
   }
   function renderHuff() {
+    if (!isActiveRoot()) return;
     const grp = S.chan === "Y" ? "luma" : "chroma", sy = blockSymbols(), codes = { dc: S.enc.code[grp + "DC"], ac: S.enc.code[grp + "AC"] };
     const used = new Set([`ac:0`]); used.add("dc:" + sy.dc.size); sy.ac.forEach((a) => used.add("ac:" + (((a.run) << 4) | a.size)));
     const freq = S.enc.freq[grp + "AC"], top = [...freq].sort((a, b) => b[1] - a[1]).slice(0, 12), maxF = top.length ? top[0][1] : 1;
-    const tbl = $("huff-table"); tbl.replaceChildren();
+    const tbl = $("huff-table"); if (!tbl) return; tbl.replaceChildren();
     const head = document.createElement("div"); head.className = "huff-row head"; head.innerHTML = "<span>SYMBOL</span><span>COUNT</span><span>CODE</span>"; tbl.appendChild(head);
     const dcDiv = document.createElement("div"); dcDiv.className = "huff-row head"; dcDiv.innerHTML = `<span>DC size ${sy.dc.size}</span><span></span><span>${codes.dc.get(sy.dc.size) || ""}</span>`; tbl.appendChild(dcDiv);
     top.forEach(([s, c]) => {
@@ -539,21 +558,61 @@
       d.innerHTML = `<span>${s === 0 ? "EOB" : `(${s >> 4},${s & 15})`}</span><span>${c}</span><span><span class="huff-bar" style="display:block;width:${Math.max(8, 120 * c / maxF)}px"></span><b>${codes.ac.get(s)}</b></span>`;
       tbl.appendChild(d);
     });
+    const tree = $("huff-tree"); if (tree) tree.replaceChildren();
+    const entries = top.slice(0, 8).map(([s, count]) => ({ label: s === 0 ? "EOB" : `(${s >> 4},${s & 15})`, symbol: s, count }));
+    S.huffDemo = { entries, root: null };
+    const status = $("huff-build-status"); if (status) status.textContent = `${entries.length} symbols · press Build bitstream`;
+    const pathPanel = $("huff-path"); if (pathPanel) pathPanel.textContent = "Leaves show AC symbol and frequency. Each merge joins two lowest counts: left branch = 0, right = 1.";
     $("bitstream").replaceChildren(); $("bit-total").textContent = "Press Build bitstream.";
     S.huffCtx = { sy, codes };
   }
   async function playHuff() {
-    renderHuff(); const tok = ++S.anim.huff, { sy, codes } = S.huffCtx, bs = $("bitstream"); let bits = 0;
-    const add = async (cls, code, label) => { if (tok !== S.anim.huff) return false; const d = document.createElement("span"); d.className = "bitseg " + cls; d.innerHTML = `${code || "∅"}<small>${label}</small>`; bs.appendChild(d); bits += code.length; $("bit-total").textContent = `${bits} bits so far`; await sleep(330); return true; };
+    if (!isActiveRoot()) return;
+    renderHuff(); if (!S.huffCtx) return; const bitstream = $("bitstream"); if (!bitstream) return;
+    const tok = ++S.anim.huff, { sy, codes } = S.huffCtx, bs = bitstream; let bits = 0;
+    const demo = S.huffDemo, tree = $("huff-tree"), status = $("huff-build-status");
+    let forest = demo.entries.map(x => ({ ...x }));
+    const drawTree = (roots, active) => {
+      if (!isActiveRoot()) return;
+      const levels = (n) => n.left && n.right ? 1 + Math.max(levels(n.left), levels(n.right)) : 0;
+      const totalLeaves = roots.reduce((sum, root) => { const count = n => n.left && n.right ? count(n.left)+count(n.right) : 1; return sum+count(root); }, 0);
+      const height = Math.max(1, ...roots.map(levels)) * 68 + 48;
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", `0 0 1000 ${height}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Huffman tree under construction");
+      let leaf = 0;
+      const place = (node, depth) => {
+        if (!node.left && !node.right) { const x = 55 + leaf++ * (890 / Math.max(1, totalLeaves - 1)); return { x, y: 28 + depth * 68, node }; }
+        const l = place(node.left, depth + 1), r = place(node.right, depth + 1), x = (l.x + r.x) / 2, y = 28 + depth * 68;
+        node.x = x; node.y = y;
+        return { x, y, node, children: [l, r] };
+      };
+      const layouts = roots.map(root => place(root, 0));
+      const lines = (p) => { if (!p.children) return; p.children.forEach((c, i) => { const bit = String(i); svg.insertAdjacentHTML("beforeend", `<line class="huff-edge ${c.node === active ? "active" : ""}" x1="${p.x}" y1="${p.y + 16}" x2="${c.x}" y2="${c.y - 16}"/><text class="huff-edge-bit" x="${(p.x+c.x)/2}" y="${(p.y+c.y)/2}">${bit}</text>`); lines(c); }); };
+      const nodes = (p) => { const n=p.node; const label=n.left ? n.count : `${n.label} · ${n.count}`; svg.insertAdjacentHTML("beforeend", `<g class="huff-node ${n === active ? "active" : ""}"><circle cx="${p.x}" cy="${p.y}" r="16"/><text x="${p.x}" y="${p.y+4}">${label}</text></g>`); p.children?.forEach(nodes); };
+      layouts.forEach(layout => { lines(layout); nodes(layout); }); tree.replaceChildren(svg);
+    };
+    status.textContent = `Building tree · ${forest.length} leaves`;
+    while (forest.length > 1) {
+      if (tok !== S.anim.huff || !isActiveRoot()) return;
+      forest.sort((a,b) => a.count-b.count || String(a.label).localeCompare(String(b.label)));
+      const left=forest.shift(), right=forest.shift(), parent={left,right,count:left.count+right.count};
+      parent.label = `${left.label || "node"} + ${right.label || "node"}`;
+      forest.push(parent); drawTree(forest, parent);
+      status.textContent = `Merged ${left.count} + ${right.count} = ${parent.count} · ${forest.length} node${forest.length===1?"":"s"} remain`;
+      await sleep(700);
+    }
+    demo.root=forest[0]; drawTree([demo.root], demo.root); status.textContent="Tree complete · root count is total frequency";
+    const findDemoPath = (node, symbol, path = "") => { if (!node) return null; if (node.symbol === symbol) return path; return findDemoPath(node.left, symbol, path + "0") ?? findDemoPath(node.right, symbol, path + "1"); };
+    const add = async (cls, code, label, symbol = null) => { if (tok !== S.anim.huff || !isActiveRoot()) return false; const d = document.createElement("span"); d.className = "bitseg " + cls; d.innerHTML = `${code || "∅"}<small>${label}</small>`; bs.appendChild(d); bits += code.length; const total = $("bit-total"); if (total) total.textContent = `${bits} bits so far`; if (cls === "ac" && symbol != null) { const path = findDemoPath(demo.root, symbol), pathPanel = $("huff-path"); if (path && pathPanel) pathPanel.innerHTML = `<b>${label}</b> selected from completed tree: <code>${path}</code><br>${[...path].map((bit, i) => `${i + 1}. follow ${bit === "0" ? "left" : "right"}; write <b>${bit}</b>`).join("<br>")}<br>JPEG table code: <code>${code}</code>`; } await sleep(330); return true; };
     if (!(await add("dc", codes.dc.get(sy.dc.size) || "", `DC size ${sy.dc.size}`))) return;
     if (sy.dc.size && !(await add("amp", ampBits(sy.dc.diff, sy.dc.size), "DC amp"))) return;
     for (const a of sy.ac) {
       const s = (a.run << 4) | a.size;
-      if (!(await add("ac", codes.ac.get(s) || "", a.zrl ? "ZRL" : `(${a.run},${a.size})`))) return;
+      if (!(await add("ac", codes.ac.get(s) || "", a.zrl ? "ZRL" : `(${a.run},${a.size})`, s))) return;
       if (a.size && !(await add("amp", ampBits(a.amp, a.size), `= ${a.amp}`))) return;
     }
     if (sy.eob && !(await add("eob", codes.ac.get(0) || "", "EOB"))) return;
-    $("bit-total").textContent = `${bits} bits for this block vs 64 × 8 = 512 bits raw (${(512 / bits).toFixed(1)}× smaller, no further loss)`;
+    const total = $("bit-total"); if (total) total.textContent = `${bits} bits for this block vs 64 × 8 = 512 bits raw (${(512 / bits).toFixed(1)}× smaller, no further loss)`;
   }
   function renderFileLayout() {
     const e = S.enc, entropy = Math.ceil(e.bits / 8), segs = [
@@ -567,7 +626,7 @@
 
   // ---------- pipeline orchestration ----------
   function runAll(full) {
-    if (!S.img) return;
+    if (!isActiveRoot() || !S.img) return;
     if (full) { S.pl = buildPlanes(); }
     S.enc = encode(); S.recon = reconstruct();
     renderSummary(); renderCompare();
@@ -577,7 +636,7 @@
   function refreshBlock() {
     renderBlockCanvas(); renderBlockMatrix(false); renderDct(); renderQuant(); renderZigzagStatic(); renderDpcm(); renderRle(false); renderHuff(); renderFileLayout();
   }
-  function schedule(full) { cancelAnimationFrame(S.raf); S.fullPending = S.fullPending || full; S.raf = requestAnimationFrame(() => { const f = S.fullPending; S.fullPending = false; runAll(f); }); }
+  function schedule(full) { const root = S.root; cancelAnimationFrame(S.raf); S.fullPending = S.fullPending || full; S.raf = requestAnimationFrame(() => { const f = S.fullPending; S.fullPending = false; if (isActiveRoot(root)) runAll(f); }); }
 
   // ---------- image loading ----------
   function sampleImage() {
@@ -591,6 +650,7 @@
     return x.getImageData(0, 0, 256, 192);
   }
   function setImage(imgData, label) {
+    if (!isActiveRoot()) return;
     S.img = { w: imgData.width, h: imgData.height, data: imgData.data };
     window.__labImage = S.img; window.dispatchEvent(new CustomEvent("lab-image"));
     putRGBA($("src-canvas"), imgData.data, imgData.width, imgData.height);
@@ -621,7 +681,9 @@
   }
   function loadFile(file) {
     if (!file || !file.type.startsWith("image/")) return;
+    const owner = S.root;
     createImageBitmap(file).then((bm) => {
+      if (!isActiveRoot(owner)) { bm.close(); return; }
       const sc = Math.min(1, MAXDIM / Math.max(bm.width, bm.height)), w = Math.max(8, Math.round(bm.width * sc)), h = Math.max(8, Math.round(bm.height * sc));
       const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"); x.drawImage(bm, 0, 0, w, h);
       const pixels = x.getImageData(0, 0, w, h);
@@ -639,6 +701,7 @@
   function bind() {
     const root = $("jpeg-root");
     if (!root || root.dataset.bound) return;
+    S.root = root;
     root.dataset.bound = "1"; S.quality = 50; S.chroma = 1; S.sub = "420"; S.chan = "Y"; S.view = "orig"; S.uv = [1, 0];
     Object.keys(S.anim).forEach((k) => S.anim[k]++);
     $("jpeg-upload").addEventListener("change", (e) => loadFile(e.target.files[0]));
@@ -669,7 +732,7 @@
     });
     buildBasisGrid();
     // start from stored image of the operations page if present, else sample
-    const done = (d, l) => setImage(d, l);
+    const done = (d, l) => { if (isActiveRoot(root)) setImage(d, l); };
     try {
       const open = window.indexedDB && indexedDB.open("pixel-foundations", 2);
       if (!open) throw 0;
@@ -681,9 +744,10 @@
       open.onerror = () => done(sampleImage(), "Sample image");
       open.onsuccess = () => {
         const db = open.result;
+        if (!isActiveRoot(root)) { db.close(); return; }
         if (!db.objectStoreNames.contains("images")) { db.close(); return done(sampleImage(), "Sample image"); }
         const rq = db.transaction("images").objectStore("images").get("latest");
-        rq.onsuccess = () => { const s = rq.result; db.close(); if (s && s.matrix) { const m = new Uint8ClampedArray(s.matrix); const c0 = document.createElement("canvas"); c0.width = s.width; c0.height = s.height; c0.getContext("2d").putImageData(new ImageData(m, s.width, s.height), 0, 0); const sc = Math.min(1, MAXDIM / Math.max(s.width, s.height)), w = Math.max(8, Math.round(s.width * sc)), h = Math.max(8, Math.round(s.height * sc)), c1 = document.createElement("canvas"); c1.width = w; c1.height = h; c1.getContext("2d").drawImage(c0, 0, 0, w, h); done(c1.getContext("2d").getImageData(0, 0, w, h), "Image from Image operations"); } else done(sampleImage(), "Sample image"); };
+        rq.onsuccess = () => { const s = rq.result; db.close(); if (!isActiveRoot(root)) return; if (s && s.matrix) { const m = new Uint8ClampedArray(s.matrix); const c0 = document.createElement("canvas"); c0.width = s.width; c0.height = s.height; c0.getContext("2d").putImageData(new ImageData(m, s.width, s.height), 0, 0); const sc = Math.min(1, MAXDIM / Math.max(s.width, s.height)), w = Math.max(8, Math.round(s.width * sc)), h = Math.max(8, Math.round(s.height * sc)), c1 = document.createElement("canvas"); c1.width = w; c1.height = h; c1.getContext("2d").drawImage(c0, 0, 0, w, h); done(c1.getContext("2d").getImageData(0, 0, w, h), "Image from Image operations"); } else done(sampleImage(), "Sample image"); };
         rq.onerror = () => { db.close(); done(sampleImage(), "Sample image"); };
       };
     } catch (_) { done(sampleImage(), "Sample image"); }

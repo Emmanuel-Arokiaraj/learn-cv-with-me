@@ -464,22 +464,40 @@
     ctx.strokeStyle = "#ffcc00"; ctx.lineWidth = 1.8; ctx.strokeRect(S.mb.x * 16 + 1, S.mb.y * 16 + 1, 14, 14);
     $("h1-tag").textContent = `frame ${S.F} · ${fr.type}`;
     $("h1-stats").textContent = `${fr.mbs.length} macroblocks → ${cnt[16]} × 16×16, ${cnt[8]} × 8×8, ${cnt[4]} × 4×4 partitions · ${intraN} intra MBs${fr.type === "P" ? " (the rest are inter-predicted)" : ""}.`;
-    drawZoom(3);
+    drawZoom(4);
   }
   function selMb() { return FR().mbs[S.mb.y * (S.W / 16) + S.mb.x]; }
   function drawZoom(level) {
     const fr = FR(), mb = selMb(), z = $("h1-zoom"), { W } = S, sc = 16;
     zoomDraw(z, yccRgba(fr.orig.Y, S.planes[S.F].Cb, S.planes[S.F].Cr, W, S.H), W, mb.x * 16, mb.y * 16, 16, sc);
-    const ctx = z.getContext("2d"); ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,255,255,.18)"; for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(i * 64, 0); ctx.lineTo(i * 64, 256); ctx.moveTo(0, i * 64); ctx.lineTo(256, i * 64); ctx.stroke(); }
-    ctx.lineWidth = 3; for (const p of mb.parts) { const lv = p.n === 16 ? 1 : p.n === 8 ? 2 : 3; if (lv > level) continue; ctx.strokeStyle = partColor(p.n); ctx.strokeRect((p.x - mb.x * 16) * sc + 1.5, (p.y - mb.y * 16) * sc + 1.5, p.n * sc - 3, p.n * sc - 3); }
-    // coarser lines for hidden levels: show parent boundary
-    if (level < 3) { ctx.strokeStyle = C16; ctx.lineWidth = 3; ctx.strokeRect(1.5, 1.5, 253, 253); }
+    const ctx = z.getContext("2d");
+    ctx.lineWidth = 3;
+    if (level === 1) {
+      ctx.strokeStyle = C16; ctx.strokeRect(2, 2, 252, 252);
+    } else if (level === 2) {
+      ctx.strokeStyle = partColor(8); ctx.setLineDash([8, 5]);
+      ctx.beginPath(); ctx.moveTo(128, 2); ctx.lineTo(128, 254); ctx.moveTo(2, 128); ctx.lineTo(254, 128); ctx.stroke(); ctx.setLineDash([]);
+    } else if (level === 3) {
+      ctx.strokeStyle = partColor(4); ctx.setLineDash([5, 5]);
+      for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(i * 64, 2); ctx.lineTo(i * 64, 254); ctx.moveTo(2, i * 64); ctx.lineTo(254, i * 64); ctx.stroke(); }
+      ctx.setLineDash([]);
+    } else {
+      for (const p of mb.parts) { ctx.strokeStyle = partColor(p.n); ctx.strokeRect((p.x - mb.x * 16) * sc + 2, (p.y - mb.y * 16) * sc + 2, p.n * sc - 4, p.n * sc - 4); }
+    }
     const bx = (S.blk & 3) * 4, by = (S.blk >> 2) * 4; ctx.strokeStyle = "#ffcc00"; ctx.lineWidth = 2; ctx.setLineDash([5, 3]); ctx.strokeRect(bx * sc + 3, by * sc + 3, 4 * sc - 6, 4 * sc - 6); ctx.setLineDash([]);
     $("h1-title").textContent = `Macroblock (${mb.x}, ${mb.y}) · ${mb.intra ? "intra" : mb.skip ? "skipped" : "inter"}`;
     const c = { 16: 0, 8: 0, 4: 0 }; mb.parts.forEach((p) => c[p.n]++);
-    $("h1-note").textContent = `${[c[16] && `${c[16]}×16×16`, c[8] && `${c[8]}×8×8`, c[4] && `${c[4]}×4×4`].filter(Boolean).join(" + ")}${mb.intra ? " · each part predicted from edge pixels" : " · each part gets its own motion vector"}. Dashed box = 4×4 block #${S.blk} used in later steps.`;
+    const outcome = `${[c[16] && `${c[16]}×16×16`, c[8] && `${c[8]}×8×8`, c[4] && `${c[4]}×4×4`].filter(Boolean).join(" + ")}`;
+    const stage = level === 1 ? "Start with one 16×16 macroblock." : level === 2 ? "Test four 8×8 candidates. Separate partitions can use different predictions or motion vectors." : level === 3 ? "Test 4×4 candidates where smaller parts may reduce prediction error; extra partitions cost more bits." : `Final teaching-encoder choice: ${outcome || "one whole macroblock"}. ${mb.intra ? "Parts use intra prediction." : "Inter parts each carry motion information."} Dashed yellow box is 4×4 block #${S.blk} used in later steps.`;
+    $("h1-note").textContent = stage;
   }
-  async function playSplit() { const tok = bump("split"); for (let lv = 1; lv <= 3; lv++) { if (tok !== S.a.split) return; drawZoom(lv); await sleep(750); } }
+  async function playSplit() {
+    const button = $("h1-play");
+    if (!S.enc || !S.N) { const note = $("h1-note"); if (note) note.textContent = "Choose Use sample or upload a clip first; the partition map needs an encoded frame."; return; }
+    const tok = bump("split"); if (button) button.disabled = true;
+    for (let lv = 1; lv <= 4; lv++) { if (tok !== S.a.split) break; drawZoom(lv); await sleep(900); }
+    if (button) button.disabled = false;
+  }
 
   // ---- step 2 ----
   function blkOrigin() { return { x: S.mb.x * 16 + (S.blk & 3) * 4, y: S.mb.y * 16 + (S.blk >> 2) * 4 }; }

@@ -15,7 +15,7 @@ pub fn VideoFormatsPage() -> Element {
             header { class: "lab-header",
                 div { class: "lab-eyebrow", span { class: "eyebrow-dot" } "VIDEO FORMATS / 01 · H.264 (AVC)" }
                 h1 { "How H.264 shrinks video." }
-                p { "Upload a short clip and watch a working, simplified H.264 encoder process it: color conversion, macroblocks, intra and inter prediction, residuals, integer transform, quantization, deblocking, entropy coding, and finally packaging into a file. Everything runs in your browser." }
+                p { "Follow sampled video frames through a teaching version of H.264: YCbCr and chroma subsampling, block prediction, residuals, integer transform, quantization, entropy coding, NAL units, and container muxing. The encoder is simplified, but the decoder loop shows why each step exists." }
             }
 
             // ---------- Upload ----------
@@ -169,7 +169,7 @@ pub fn VideoFormatsPage() -> Element {
             // ---------- Step 1 ----------
             section { class: "section-block", id: "h-s1",
                 SectionHead { kicker: "STEP 1 / PARTITIONING".to_string(), title: "Macroblocks and adaptive splitting".to_string(),
-                    text: "The frame is cut into 16×16 macroblocks. A block with a uniform, well-predicted area stays whole; a block with detail or complicated motion is split into 8×8 and then 4×4 pieces so each piece can be predicted separately. Raise Split eagerness above to split more.".to_string() }
+                    text: "The encoder lays a fixed 16×16 luma grid over each frame. It does not group similar blocks together. For each macroblock it tests larger and smaller prediction partitions; smaller ones help when parts move differently or predict poorly, but need more motion data. This teaching encoder compares simple error thresholds; real encoders also weigh bit cost.".to_string() }
                 div { class: "two-col wide-left",
                     div { class: "panel",
                         div { class: "panel-head", strong { "Partition map" } span { class: "control-tag", id: "h1-tag", "" } }
@@ -178,7 +178,7 @@ pub fn VideoFormatsPage() -> Element {
                         div { class: "muted-note", id: "h1-stats", "" }
                     }
                     div { class: "panel",
-                        div { class: "panel-head", strong { id: "h1-title", "Macroblock" } button { class: "play-button inline", id: "h1-play", r#type: "button", "▶ Split" } }
+                        div { class: "panel-head", strong { id: "h1-title", "Macroblock" } button { class: "play-button inline", id: "h1-play", r#type: "button", "▶ Walk partition decision" } }
                         canvas { id: "h1-zoom", class: "jpeg-canvas pick pixelated mbzoom", title: "Click a 4×4 block" }
                         div { class: "formula-line", id: "h1-note", "" }
                     }
@@ -188,7 +188,7 @@ pub fn VideoFormatsPage() -> Element {
             // ---------- Step 2 ----------
             section { class: "section-block", id: "h-s2",
                 SectionHead { kicker: "STEP 2 / PREDICTION".to_string(), title: "Guess the block from what is already known".to_string(),
-                    text: "Intra prediction (I-frames, new objects) extrapolates a block from the pixel edges of already-decoded neighbors in the same frame. Inter prediction (P/B frames) searches a previous frame for a similar block and stores only the displacement, a motion vector.".to_string() }
+                    text: "Prediction is the encoder guessing pixel values before it stores anything. Intra prediction extends already-reconstructed top/left pixels within the current frame. Inter prediction searches reconstructed reference frames for a close block, then stores a motion vector (where to copy from). The encoder subtracts this guess from the original; the decoder rebuilds the same guess and adds the decoded residual.".to_string() }
                 div { class: "panel entropy-panel",
                     div { class: "panel-head", strong { "Intra prediction · 4×4 modes" } span { class: "control-tag", id: "h2-intra-tag", "" } }
                     div { class: "intra-row",
@@ -293,7 +293,7 @@ pub fn VideoFormatsPage() -> Element {
             // ---------- Step 6 ----------
             section { class: "section-block", id: "h-s6",
                 SectionHead { kicker: "STEP 6 / ENTROPY CODING".to_string(), title: "Lossless packing: CAVLC vs CABAC".to_string(),
-                    text: "Quantized levels, motion vector differences and block headers are written as bits. CAVLC uses variable-length code tables chosen by context. CABAC models each binary decision with an adaptive probability and encodes it by narrowing an arithmetic-coding interval, using fractions of a bit per decision, which is why it saves about 10–15%. Sizes here come from simplified models of both coders.".to_string() }
+                    text: "After quantization, syntax such as coefficient levels, motion-vector differences, and block modes is entropy-coded without further loss. CAVLC maps groups of values to context-selected variable-length codes. CABAC turns syntax into binary decisions, adapts probabilities from nearby coding context, then arithmetic-codes the sequence; it usually produces smaller streams at higher compute cost. The exact saving depends on content and settings. These size figures are simplified estimates.".to_string() }
                 div { class: "panel entropy-panel",
                     div { class: "panel-head", strong { "Bits per frame" } span { class: "control-tag", id: "h6-tag", "" } }
                     canvas { id: "h6-bits", class: "bits-canvas", width: "900", height: "190" }
@@ -320,7 +320,7 @@ pub fn VideoFormatsPage() -> Element {
             // ---------- Part 3 ----------
             section { class: "section-block", id: "h-pack",
                 SectionHead { kicker: "PART 3 / PACKAGING".to_string(), title: "NAL units and the container".to_string(),
-                    text: "Step 6 outputs a raw stream of NAL units: small packets, each with a header byte. A muxer then wraps that stream, together with audio such as AAC, into a file (MP4, MKV, MOV) that adds timing, an index for seeking, and track descriptions.".to_string() }
+                    text: "Entropy coding produces H.264 syntax carried in NAL units (network abstraction layer units). A NAL is a coded chunk, not necessarily a network packet. Annex B adds start codes; MP4 stores length-prefixed NAL units inside timed video samples. A muxer places those samples beside audio and metadata in tracks, with timestamps and indexes for playback and seeking. The container organizes streams; it does not perform H.264 compression.".to_string() }
                 div { class: "two-col",
                     div { class: "panel",
                         div { class: "panel-head", strong { "NAL units of this clip" } div { class: "choice-row tight",

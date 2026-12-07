@@ -289,16 +289,22 @@ pub fn ImageFormatsPage() -> Element {
 
                 div { class: "panel entropy-panel",
                     div { class: "panel-head", strong { "B · Run-length coding of AC values" } button { class: "play-button inline", id: "rle-play", r#type: "button", "▶ Animate" } }
-                    div { class: "formula-line", "each non-zero AC → (RUN of zeros before it, SIZE = bits of |value|) + amplitude bits      16 zeros = ZRL (15,0)      all remaining zeros = EOB (0,0)" }
+                    div { class: "formula-line", "Scan AC coefficients in zig-zag order. Count zeros before each non-zero value: RUN. Count binary magnitude bits: SIZE. Emit (RUN,SIZE), then amplitude bits. 16 zeros use ZRL; trailing zeros use EOB." }
+                    div { class: "rle-walk", id: "rle-walk" }
                     div { class: "rle-list", id: "rle-list" }
                 }
 
                 div { class: "panel entropy-panel",
-                    div { class: "panel-head", strong { "C · Huffman coding" } button { class: "play-button inline", id: "huff-play", r#type: "button", "▶ Build bitstream" } }
-                    div { class: "formula-line", "symbols that appear often get short codes, rare ones get long codes      code table built from this image's own symbol statistics" }
-                    div { class: "two-col wide-left",
-                        div { class: "huff-table", id: "huff-table" }
-                        div {
+                    div { class: "panel-head", strong { "C · Huffman coding" } button { class: "play-button inline", id: "huff-play", r#type: "button", "▶ Build tree + bitstream" } }
+                    div { class: "formula-line", "Build a tree by repeatedly joining the two least-frequent symbols. Left edge adds 0; right edge adds 1. Read root-to-leaf bits for each symbol. Merge demo uses the most common symbols; code paths below come from this block's JPEG table." }
+                    div { class: "huff-fullwidth",
+                        div { class: "huff-tree-stage",
+                            div { class: "huff-tree-toolbar", span { "Tree built from most frequent AC symbols" } span { class: "mono", id: "huff-build-status", "Ready" } }
+                            div { class: "huff-tree", id: "huff-tree" }
+                            div { class: "huff-path", id: "huff-path", "Choose Build bitstream to build the tree, then trace selected codes." }
+                            div { class: "huff-table", id: "huff-table" }
+                        }
+                        div { class: "huff-stream-row",
                             div { class: "strip-label", "bitstream for this block" }
                             div { class: "bitstream", id: "bitstream" }
                             div { class: "bit-total mono", id: "bit-total", "" }
@@ -397,10 +403,32 @@ pub fn ImageFormatsPage() -> Element {
                     div { class: "formula-card y", strong { "3 · Average" } code { "Filt(x) = Raw(x) − ⌊(a + b) / 2⌋" } span { "Blend of left and up." } }
                     div { class: "formula-card cb", strong { "4 · Paeth" } code { "p = a + b − c ; pick nearest of a, b, c to p" } span { "Best general predictor on photos." } }
                 }
+                div { class: "formula-line big", "Sub filter (RGB):  filtered = (current_byte − left_byte) mod 256      left_byte is 3 bytes back: same channel in pixel to the left" }
                 div { class: "formula-line big", "stored byte = (Raw(x) − Predictor) & 0xFF      decoder reverses it:  Raw(x) = (Filt(x) + Predictor) & 0xFF" }
+                div { class: "filter-walkthrough panel",
+                        div { class: "panel-head", strong { "Follow each named byte: encode, store, decode" } span { class: "control-tag", id: "filter-byte-label", "" } }
+                    div { class: "filter-walk-equation", id: "filter-encode-walk", "Choose Walk byte-by-byte to start." }
+                    div { class: "filter-storage-card",
+                        span { class: "mini-cap", "WHAT PNG STORES FOR THIS ROW" }
+                        strong { id: "filter-storage-tag", "One filter-type byte, then filtered image bytes" }
+                        div { class: "filter-storage-seq", id: "filter-storage-seq" }
+                    }
+                    div { class: "filter-walk-equation decode", id: "filter-decode-walk", "Decoder uses same predictor to recover original byte." }
+                }
                 div { class: "two-col",
                     div { class: "panel",
-                        div { class: "panel-head", strong { "One byte, five predictions" } button { class: "play-button inline", id: "filt-play", r#type: "button", "▶ Walk the row" } }
+                        div { class: "panel-head", strong { "RGB bytes, one at a time" }
+                            div { class: "btn-pair",
+                                button { class: "play-button inline", id: "filt-play", r#type: "button", "▶ Start / restart" }
+                                button { class: "choice-button", id: "filt-pause", r#type: "button", disabled: true, "Ⅱ Pause" }
+                                button { class: "choice-button", id: "filt-resume", r#type: "button", disabled: true, "▶ Resume" }
+                            }
+                        }
+                        label { class: "range-row wide", r#for: "filter-speed",
+                            span { class: "range-label", "Delay" }
+                            input { id: "filter-speed", r#type: "range", min: "1000", max: "4000", step: "250", value: "2200" }
+                            output { id: "filter-speed-value", "2.2 s / byte" }
+                        }
                         div { class: "neigh-grid", id: "neigh-grid" }
                         div { class: "filter-table", id: "filter-table" }
                         div { class: "formula-line", id: "paeth-calc", "" }
@@ -448,8 +476,27 @@ pub fn ImageFormatsPage() -> Element {
                         div { class: "cmp-box", id: "deflate-compare" }
                     }
                 }
+                div { class: "panel entropy-panel lzss-example",
+                    div { class: "panel-head", strong { "A · LZSS in a phrase: ‘repetitive repeats’" }
+                        div { class: "btn-pair",
+                            button { class: "play-button inline", id: "lzss-encode", r#type: "button", "▶ Find repeats" }
+                            button { class: "choice-button", id: "lzss-huffman", r#type: "button", disabled: true, "Build Huffman codes" }
+                        }
+                    }
+                    div { class: "formula-line", "LZSS scans left to right. If next characters already appeared, emit a reference (length, distance); otherwise emit a literal. Then count token frequencies and assign short prefix codes to common symbols." }
+                    div { class: "lzss-window-state", id: "lzss-window-state", "Search window: all characters before cursor · lookahead: next characters to encode" }
+                    div { class: "lzss-phrase", id: "lzss-phrase" }
+                    div { class: "lzss-step", id: "lzss-step", "Press Find repeats to scan the phrase." }
+                    div { class: "lzss-token-row", id: "lzss-tokens" }
+                    div { class: "lzss-huffman-area",
+                        div { class: "lzss-tree", id: "lzss-tree" }
+                        div { class: "lzss-huffman-table", id: "lzss-huffman-table" }
+                        div { class: "lzss-bitstream mono", id: "lzss-bitstream", "Huffman bitstream appears after code assignment." }
+                    }
+                    p { class: "muted-note", "This tiny example Huffman-codes LZSS tokens as a teaching model. DEFLATE uses separate Huffman alphabets for literal/length symbols and distances. The byte demo below uses the PNG filtered byte stream." }
+                }
                 div { class: "panel entropy-panel",
-                    div { class: "panel-head", strong { "LZ77 sliding window" } button { class: "play-button inline", id: "lz-play", r#type: "button", "▶ Compress sample" } }
+                    div { class: "panel-head", strong { "B · LZ77 sliding window on filtered PNG bytes" } button { class: "play-button inline", id: "lz-play", r#type: "button", "▶ Compress byte sample" } }
                     div { class: "formula-line", "at each position find the longest earlier match inside the window:  emit literal(byte)  or  match(length 3–258, distance 1–32768)" }
                     label { class: "range-row wide", r#for: "lz-window",
                         span { class: "range-label", "Window" }
@@ -466,7 +513,7 @@ pub fn ImageFormatsPage() -> Element {
                     div { class: "muted-note", id: "lz-note", "" }
                 }
                 div { class: "panel entropy-panel",
-                    div { class: "panel-head", strong { "Huffman coding of the tokens" } span { class: "control-tag", id: "hf-tag", "" } }
+                    div { class: "panel-head", strong { "C · Huffman coding of byte-stream tokens" } span { class: "control-tag", id: "hf-tag", "" } }
                     div { class: "formula-line", "frequent symbols get short bit codes, rare ones long codes (prefix-free).  Real DEFLATE sends the code lengths in the block header; this view builds the codes for the sample above." }
                     div { class: "huff-table", id: "png-huff" }
                     div { class: "muted-note", id: "hf-note", "" }

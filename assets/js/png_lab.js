@@ -10,7 +10,7 @@
   const FCOL = ["#8b93a1", "#3b6fd8", "#2f9e6b", "#e0a020", "#d4474c"];
   const SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-  const P = { bound: false, mode: "auto", comp: "deflate", res: 128, bits: 8, crop: { x: 0, y: 0 }, row: 0, k: 0, tok: 0, raf: 0, built: null, url: null, a: { scan: 0, filt: 0, adler: 0, lz: 0, ihdr: 0, crc: 0, asm: 0, cmp: 0 } };
+  const P = { bound: false, mode: "auto", comp: "deflate", res: 128, bits: 8, crop: { x: 0, y: 0 }, row: 0, k: 0, filterIndex: 0, filterRunning: false, filterPaused: true, tok: 0, raf: 0, built: null, url: null, a: { scan: 0, filt: 0, adler: 0, lz: 0, lzss: 0, ihdr: 0, crc: 0, asm: 0, cmp: 0 } };
 
   // ---------- checksums ----------
   const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -156,18 +156,46 @@
     $("paeth-calc").textContent = `Paeth:  p = a + b − c = ${n.a} + ${n.b} − ${n.c} = ${p}    |p−a| = ${pa}   |p−b| = ${pb}   |p−c| = ${pc}   → nearest is ${pick} = ${paeth(n.a, n.b, n.c)}`;
     const raw = $("filt-raw-strip"), out = $("filt-out-strip"); raw.replaceChildren(); out.replaceChildren();
     for (let k = 0; k < CW * 3; k++) {
-      const rv = b.rgb[y * b.w * 3 + P.crop.x * 3 + k], fv = b.B.rows[y][f][P.crop.x * 3 + k];
-      const s1 = document.createElement("span"); s1.textContent = rv; const s2 = document.createElement("span"); s2.textContent = k < limit ? fv : "·";
+      const rv = b.rgb[y * b.w * 3 + P.crop.x * 3 + k], fv = b.B.rows[y][f][P.crop.x * 3 + k], name = `${"RGB"[k % 3]}${P.crop.x + Math.floor(k / 3)}`;
+      const s1 = document.createElement("span"); s1.innerHTML = `<small>${name}</small><b>${rv}</b>`; s1.title = `Raw ${name} = ${rv}`;
+      const s2 = document.createElement("span"); s2.innerHTML = `<small>${name}</small><b>${k < limit ? fv : "·"}</b>`; s2.title = k < limit ? `Filtered ${name} = ${fv}` : `${name} not encoded yet`;
       if (k < limit && Math.abs(sgn(fv)) <= 3) s2.classList.add("z"); if (k === P.k) { s1.classList.add("cur"); s2.classList.add("cur"); }
       raw.appendChild(s1); out.appendChild(s2);
     }
     $("filt-row-tag").textContent = `row ${y} · filter ${f} ${FN[f]}`;
+    const channel = "RGB"[P.k % 3], pixel = P.crop.x + Math.floor(P.k / 3), pred = predict(f, n.a, n.b, n.c), residual = b.B.rows[y][f][i];
+    $("filter-byte-label").textContent = `row ${y} · pixel ${pixel} · ${channel}${pixel} · byte ${P.k + 1} of ${CW * 3}`;
+    $("filter-encode-walk").innerHTML = `<b>Current source byte: ${channel}${pixel} = ${n.x}</b><br>RGB order: R${pixel} → G${pixel} → B${pixel}${P.k % 3 === 2 ? ` → R${pixel + 1}` : ""}<br>Neighbors for this same channel: left a = ${n.a}, up b = ${n.b}, above-left c = ${n.c} (outside image = 0)<br>Filter ${f} (${FN[f]}) predicts ${pred}; store (${n.x} − ${pred}) mod 256 = <b>${residual}</b>.`;
+    $("filter-storage-tag").textContent = `Row layout: 1 filter byte (${f} · ${FN[f]}), then all residual bytes. Highlight shows this cropped window.`;
+    const sequence = $("filter-storage-seq"); sequence.replaceChildren();
+    const typeByte = document.createElement("span"); typeByte.className = "filter-type-byte"; typeByte.innerHTML = `<small>filter type</small><b>${f}</b>`; sequence.appendChild(typeByte);
+    if (P.crop.x > 0) { const gap = document.createElement("span"); gap.className = "filter-byte-gap"; gap.textContent = "…"; sequence.appendChild(gap); }
+    for (let k = 0; k < CW * 3; k++) {
+      const name = `${"RGB"[k % 3]}${P.crop.x + Math.floor(k / 3)}`;
+      const cell = document.createElement("span"); cell.className = `filter-data-byte rgb${"rgb"[k % 3]}${k === P.k ? " selected" : ""}${k >= limit ? " pending" : ""}`; cell.innerHTML = `<small>${name}</small><b>${k < limit ? b.B.rows[y][f][P.crop.x * 3 + k] : "·"}</b>`; sequence.appendChild(cell);
+    }
+    if (P.crop.x + CW < b.w) { const gap = document.createElement("span"); gap.className = "filter-byte-gap"; gap.textContent = "…"; sequence.appendChild(gap); }
+    $("filter-decode-walk").innerHTML = `Decoder already knows left/up neighbors. It predicts ${pred}, then restores ${channel}${pixel}: (${residual} + ${pred}) mod 256 = <b>${n.x}</b> · original byte recovered.`;
     const sc = b.B.scores[y], mx = Math.max(...sc, 1), min = Math.min(...sc), bars = $("score-bars"); bars.replaceChildren();
     sc.forEach((v, ft) => { const d = document.createElement("div"); d.className = "sb" + (v === min ? " best" : ""); d.innerHTML = `<span>${FN[ft]}</span><i style="width:${Math.max(2, v / mx * 100)}%;background:${FCOL[ft]}"></i><b class="mono">${v}</b>`; bars.appendChild(d); });
   }
-  async function playFilter() {
+  function updateFilterControls() {
+    $("filt-pause").disabled = !P.filterRunning;
+    $("filt-resume").disabled = P.filterRunning || P.filterIndex >= CW * 3;
+    $("filt-play").disabled = P.filterRunning;
+  }
+  async function playFilter(resume = false) {
+    if (P.filterRunning) return;
+    if (!resume) P.filterIndex = 0;
+    if (P.filterIndex >= CW * 3) return;
     const tok = ++P.a.filt;
-    for (let k = 0; k < CW * 3; k++) { if (tok !== P.a.filt) return; P.k = k; renderScan(); renderFilter(k + 1); await sleep(380); }
+    P.filterRunning = true; P.filterPaused = false; updateFilterControls();
+    for (let k = P.filterIndex; k < CW * 3; k++) {
+      if (tok !== P.a.filt || P.filterPaused) break;
+      P.k = k; P.filterIndex = k + 1; renderScan(); renderFilter(k + 1);
+      await sleep(+( $("filter-speed").value ));
+    }
+    if (tok === P.a.filt) { P.filterRunning = false; P.filterPaused = true; updateFilterControls(); }
   }
   function renderFilterImages() {
     const b = P.built, v = $("png-filtered-view"), m = $("png-filter-map");
@@ -216,6 +244,87 @@
       if (bl >= 3) { t.push({ t: "m", len: bl, dist: bd, at: i }); i += bl; } else { t.push({ t: "l", v: s[i], at: i }); i++; }
     }
     return t;
+  }
+  const PHRASE = "repetitive repeats";
+  function phraseTokens(input) {
+    const out = [];
+    for (let at = 0; at < input.length;) {
+      let bestLen = 0, bestDist = 0;
+      for (let dist = 1; dist <= Math.min(at, 32); dist++) {
+        let len = 0;
+        while (at + len < input.length && input[at + len] === input[at - dist + len]) len++;
+        if (len >= 3 && len > bestLen) { bestLen = len; bestDist = dist; }
+      }
+      if (bestLen >= 3) { out.push({ t:"m", at, len:bestLen, dist:bestDist }); at += bestLen; }
+      else { out.push({ t:"l", at, value:input[at] }); at++; }
+    }
+    return out;
+  }
+  function phraseSymbol(token) {
+    return token.t === "l"
+      ? { key:`lit:${token.value}`, label:token.value === " " ? "LIT space" : `LIT '${token.value}'` }
+      : { key:`ref:${token.len}:${token.dist}`, label:`REF ${token.len},${token.dist}` };
+  }
+  function renderPhrase() {
+    const line = $("lzss-phrase"); line.replaceChildren();
+    [...PHRASE].forEach((ch, i) => { const cell=document.createElement("span"); cell.className="phrase-char"; cell.innerHTML=`<small>${i}</small><b>${ch === " " ? "␠" : ch}</b>`; cell.title=`character ${i}: ${ch === " " ? "space" : ch}`; line.appendChild(cell); });
+  }
+  async function playPhraseLzss() {
+    const tok=++P.a.lzss, tokens=phraseTokens(PHRASE), line=$("lzss-phrase"), chips=$("lzss-tokens");
+    renderPhrase(); chips.replaceChildren(); $("lzss-tree").replaceChildren(); $("lzss-huffman-table").replaceChildren(); $("lzss-bitstream").textContent="Build Huffman codes after LZSS tokenization.";
+    $("lzss-step").textContent="Scan left to right. Search earlier text for the longest match (minimum length 3).";
+    $("lzss-encode").disabled=true; $("lzss-huffman").disabled=true;
+    for (const t of tokens) {
+      if (tok !== P.a.lzss) return;
+      const chars=[...line.children]; chars.forEach(c=>c.classList.remove("phrase-current","phrase-source","phrase-target"));
+      chars.slice(0,t.at).forEach(c=>c.classList.add("phrase-history"));
+      $("lzss-window-state").textContent=`Search window [${Math.max(0,t.at-32)}…${t.at-1}] · cursor ${t.at} · lookahead “${PHRASE.slice(t.at,t.at+6)}”`;
+      if (t.t === "m") {
+        for (let i=0;i<t.len;i++) { chars[t.at-t.dist+i]?.classList.add("phrase-source"); chars[t.at+i]?.classList.add("phrase-target"); }
+        $("lzss-step").innerHTML=`At position ${t.at}, <b>${PHRASE.slice(t.at,t.at+t.len)}</b> already occurred at position ${t.at-t.dist}. Emit reference <code>⟨length ${t.len}, distance ${t.dist}⟩</code>; decoder copies ${t.len} characters from ${t.dist} back.`;
+      } else {
+        chars[t.at]?.classList.add("phrase-current");
+        $("lzss-step").innerHTML=`At position ${t.at}, next character <b>${t.value === " " ? "space" : t.value}</b> has no earlier match of length 3. Emit literal <code>${t.value === " " ? "SPACE" : t.value}</code>.`;
+      }
+      const sym=phraseSymbol(t), chip=document.createElement("span"); chip.className=`lzss-token ${t.t === "m" ? "reference" : "literal"}`; chip.textContent=sym.label; chip.title=t.t === "m" ? `copies ${t.len} chars from ${t.dist} positions back` : "literal character"; chips.appendChild(chip);
+      await sleep(550);
+    }
+    if (tok !== P.a.lzss) return;
+    P.phraseTokens=tokens; $("lzss-step").textContent=`Done: ${PHRASE.length} characters represented by ${tokens.length} tokens. Now count symbols and build Huffman codes.`;
+    $("lzss-encode").disabled=false; $("lzss-huffman").disabled=false;
+  }
+  async function buildPhraseHuffman() {
+    const tokens=P.phraseTokens; if (!tokens?.length) return;
+    const tok=++P.a.lzss, freq=new Map(), labels=new Map();
+    tokens.forEach(t=>{ const s=phraseSymbol(t); freq.set(s.key,(freq.get(s.key)||0)+1); labels.set(s.key,s.label); });
+    const treeBox=$("lzss-tree"), table=$("lzss-huffman-table"); treeBox.replaceChildren(); table.replaceChildren();
+    const nodes=[...freq].map(([s,count])=>({s,count,label:labels.get(s)}));
+    const drawForest=(forest, active)=>{
+      const leaves=n=>n.left&&n.right?leaves(n.left)+leaves(n.right):1;
+      const depth=n=>n.left&&n.right?1+Math.max(depth(n.left),depth(n.right)):0;
+      const total=forest.reduce((sum,n)=>sum+leaves(n),0), height=Math.max(1,...forest.map(depth))*74+54;
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg"); svg.setAttribute("viewBox",`0 0 1000 ${height}`); svg.setAttribute("role","img"); svg.setAttribute("aria-label","Huffman tree being built from phrase token frequencies");
+      let leaf=0;
+      const place=(node,d)=>{if(!node.left)return {node,x:55+leaf++*(890/Math.max(1,total-1)),y:28+d*74};const l=place(node.left,d+1),r=place(node.right,d+1),p={node,x:(l.x+r.x)/2,y:28+d*74,children:[l,r]};return p;};
+      const roots=forest.map(n=>place(n,0));
+      const walk=p=>{if(!p.children)return; p.children.forEach((c,i)=>{const line=document.createElementNS(svg.namespaceURI,"line");line.setAttribute("x1",p.x);line.setAttribute("y1",p.y+16);line.setAttribute("x2",c.x);line.setAttribute("y2",c.y-16);line.setAttribute("class",`phrase-tree-edge${c.node===active?" active":""}`);svg.appendChild(line);const bit=document.createElementNS(svg.namespaceURI,"text");bit.setAttribute("x",(p.x+c.x)/2);bit.setAttribute("y",(p.y+c.y)/2);bit.setAttribute("class","phrase-tree-bit");bit.textContent=String(i);svg.appendChild(bit);walk(c);});};
+      const draw=p=>{const g=document.createElementNS(svg.namespaceURI,"g"),circle=document.createElementNS(svg.namespaceURI,"circle"),textNode=document.createElementNS(svg.namespaceURI,"text");g.setAttribute("class",`phrase-tree-node${p.node===active?" active":""}`);circle.setAttribute("cx",p.x);circle.setAttribute("cy",p.y);circle.setAttribute("r","16");textNode.setAttribute("x",p.x);textNode.setAttribute("y",p.y+4);textNode.textContent=p.node.left?String(p.node.count):`${p.node.label} · ${p.node.count}`;g.append(circle,textNode);svg.appendChild(g);p.children?.forEach(draw);};
+      roots.forEach(root=>{walk(root);draw(root);}); treeBox.replaceChildren(svg);
+    };
+    $("lzss-window-state").textContent="Huffman build: each leaf is a token symbol; each merge joins two lowest-frequency nodes.";
+    while(nodes.length>1) {
+      if(tok!==P.a.lzss) return;
+      nodes.sort((a,b)=>a.count-b.count || a.label.localeCompare(b.label));
+      const left=nodes.shift(), right=nodes.shift(), parent={count:left.count+right.count,left,right,label:`(${left.label} + ${right.label})`};
+      nodes.push(parent); drawForest(nodes,parent); $("lzss-window-state").textContent=`Merge least frequent nodes: ${left.count} + ${right.count} = ${parent.count}. Left edge adds 0; right edge adds 1. ${nodes.length} trees remain.`; await sleep(500);
+    }
+    drawForest(nodes,nodes[0]);
+    const codes=new Map();
+    const assignTreeCodes=(node,path="")=>{if(node.s!==undefined) codes.set(node.s,path||"0"); else {assignTreeCodes(node.left,path+"0");assignTreeCodes(node.right,path+"1");}};
+    assignTreeCodes(nodes[0]);
+    const head=document.createElement("div");head.className="phrase-code-row head";head.innerHTML="<span>Token symbol</span><span>Count</span><span>Huffman code</span>";table.appendChild(head);
+    [...freq].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0])).forEach(([key,count])=>{const row=document.createElement("div");row.className="phrase-code-row";row.innerHTML=`<span>${labels.get(key)}</span><span>${count}</span><code>${codes.get(key)}</code>`;table.appendChild(row);});
+    const bits=tokens.map(t=>codes.get(phraseSymbol(t).key)).join(" "); $("lzss-bitstream").innerHTML=`Token codes in order:<br><code>${bits}</code><br><small>Spaces separate codes for readability; encoded stream concatenates them.</small>`;
   }
   function lzSample() { const b = P.built, y = P.crop.y + P.row, n = +$("lz-len").value, st = Math.min(y * (b.w * 3 + 1), b.stream.length - n); return b.stream.subarray(st, st + n); }
   function renderLz(animate) {
@@ -329,8 +438,10 @@
 
   // ---------- binding ----------
   function bind() {
-    const root = $("png-root"); if (!root || root.dataset.bound) return; root.dataset.bound = "1";
-    P.mode = "auto"; P.comp = "deflate"; P.res = 128; P.bits = 8; P.cropSet = false; P.row = 0; P.k = 0; Object.keys(P.a).forEach((k) => P.a[k]++);
+    const root = $("png-root"); if (!root) return false; if (root.dataset.bound) return true;
+    const required = ["p-bits", "png-src", "scan-play", "filt-play", "filt-pause", "filt-resume", "filter-compare-run", "filter-speed", "filter-speed-value", "adler-play", "lz-play", "lzss-encode", "lzss-huffman", "lz-window", "lz-len", "ihdr-play", "crc-play", "asm-play", "png-layout", "png-verify"];
+    if (required.some(id => !root.querySelector(`#${id}`))) return false;
+    P.mode = "auto"; P.comp = "deflate"; P.res = 128; P.bits = 8; P.cropSet = false; P.row = 0; P.k = 0; P.filterIndex = 0; P.filterRunning = false; P.filterPaused = true; Object.keys(P.a).forEach((k) => P.a[k]++);
     const tog = (sel, attr, val) => root.querySelectorAll(sel).forEach((b) => b.classList.toggle("selected", b.dataset[attr] === val));
     root.querySelectorAll("[data-pfilter]").forEach((b) => b.addEventListener("click", () => { P.mode = b.dataset.pfilter; tog("[data-pfilter]", "pfilter", P.mode); schedule(); }));
     root.querySelectorAll("[data-pcomp]").forEach((b) => b.addEventListener("click", () => { P.comp = b.dataset.pcomp; tog("[data-pcomp]", "pcomp", P.comp); schedule(); }));
@@ -342,14 +453,23 @@
       P.crop = { x: clamp(x - 3, 0, P.built.w - CW), y: clamp(y - 2, 0, P.built.h - CH) }; P.cropSet = true; P.row = 0; P.k = 0;
       renderSrc(); renderScan(); renderFilter(); renderAdler(false); renderLz(false);
     });
-    $("scan-play").addEventListener("click", playScan); $("filt-play").addEventListener("click", playFilter); $("filter-compare-run").addEventListener("click", compareFilters);
+    $("scan-play").addEventListener("click", playScan);
+    $("filt-play").addEventListener("click", () => playFilter(false));
+    $("filt-pause").addEventListener("click", () => { P.filterPaused = true; P.filterRunning = false; P.a.filt++; updateFilterControls(); });
+    $("filt-resume").addEventListener("click", () => playFilter(true));
+    $("filter-compare-run").addEventListener("click", compareFilters);
+    $("filter-speed").addEventListener("input", e => { $("filter-speed-value").textContent = `${(e.target.value / 1000).toFixed(1)} s / byte`; });
     $("adler-play").addEventListener("click", () => renderAdler(true)); $("lz-play").addEventListener("click", () => renderLz(true));
+    $("lzss-encode").addEventListener("click", () => playPhraseLzss().catch(error => { $("lzss-step").textContent=`LZSS demo error: ${error.message}`; $("lzss-encode").disabled=false; }));
+    $("lzss-huffman").addEventListener("click", () => buildPhraseHuffman().catch(error => { $("lzss-window-state").textContent=`Huffman demo error: ${error.message}`; }));
     $("lz-window").addEventListener("input", () => renderLz(false)); $("lz-len").addEventListener("input", () => renderLz(false));
     $("ihdr-play").addEventListener("click", () => renderIhdr(true)); $("crc-play").addEventListener("click", () => renderCrc(true)); $("asm-play").addEventListener("click", () => renderFile(true));
     window.addEventListener("lab-image", () => { P.cropSet = false; schedule(); });
+    root.dataset.bound = "1";
     if (window.__labImage) schedule();
+    return true;
   }
   let tries = 0;
-  window.initPngLab = () => { if ($("png-root")) bind(); else if (tries++ < 300) requestAnimationFrame(window.initPngLab); };
+  window.initPngLab = () => { if (bind()) tries = 0; else if (tries++ < 300) requestAnimationFrame(window.initPngLab); };
   window.initPngLab();
 })();
