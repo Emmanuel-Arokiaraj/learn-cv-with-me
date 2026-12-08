@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 #[component]
 pub fn ImageClassificationPage() -> Element {
     use_effect(move || {
-        document::eval("window.initResnetLab && window.initResnetLab();");
+        document::eval("window.initResnetLab && window.initResnetLab(); window.initResnetClassifierDemo && window.initResnetClassifierDemo();");
     });
     let mut motion = use_signal(|| true);
     let mut metric_focus = use_signal(|| "Bird".to_string());
@@ -11,6 +11,7 @@ pub fn ImageClassificationPage() -> Element {
     rsx! {
         document::Stylesheet { href: asset!("/assets/styles/image_classification.css") }
         script { src: asset!("/assets/js/resnet_lab.js"), defer: true }
+        script { src: asset!("/assets/js/resnet_classifier_demo.js"), defer: true }
 
         main { class: if motion() { "resnet-page bg-background text-foreground resnet-motion" } else { "resnet-page bg-background text-foreground" },
             header { class: "resnet-hero",
@@ -81,8 +82,8 @@ pub fn ImageClassificationPage() -> Element {
                     div { class: "resnet-adjustments",
                         label { r#for: "resnet-block-size", span { strong { "Baseline detail" } small { "Larger blocks discard more image detail." } } output { id: "resnet-block-value", "8 px" } }
                         input { id: "resnet-block-size", r#type: "range", min: "2", max: "24", value: "8", step: "2" }
-                        label { r#for: "resnet-strength", span { strong { "Correction strength" } small { "0 = baseline · 100% = exact reconstruction" } } output { id: "resnet-strength-value", "100%" } }
-                        input { id: "resnet-strength", r#type: "range", min: "0", max: "150", value: "100", step: "5" }
+        label { r#for: "resnet-strength", span { strong { "Correction strength" } small { "0% = baseline · 100% = original image" } } output { id: "resnet-strength-value", "60%" } }
+        input { id: "resnet-strength", r#type: "range", min: "0", max: "150", value: "60", step: "5" }
                     }
                     div { class: "resnet-canvas-grid",
                         figure { class: "resnet-image-panel", figcaption { strong { "1 · Target image" } small { "Original pixel values" } } canvas { id: "resnet-original", width: "192", height: "128" } }
@@ -132,26 +133,61 @@ pub fn ImageClassificationPage() -> Element {
             section { class: "resnet-section bg-background border-border gradient-section",
                 div { class: "resnet-section-title",
                     span { "03 / WHY DEEP NETWORKS CAN LEARN" }
-                    h2 { "At the sum, gradient has a direct route back." }
-                    p { "During training, gradients travel backward through the learned branch and the skip branch. Identity skips let part of the gradient bypass convolutions in that block, helping deep stacks stay trainable." }
+                    h2 { "Follow the gradient back through a residual block." }
+                    p { "Backpropagation starts at the loss and moves from outputs toward earlier computations. At the addition, the same incoming gradient reaches both branches. Their effects are then combined at x." }
                 }
-                div { class: "gradient-visual",
-                    div { class: "gradient-node", "Loss" }
-                    div { class: "gradient-split", }
-                    div { class: "gradient-track grad-learned",
-                        span { "learned branch" }
-                        div { class: "grad-box", "Conv" } div { class: "grad-box", "Conv" }
+                div { class: "backprop-demo rounded-xl border border-border bg-card text-card-foreground",
+                    div { class: "bp-flow-key",
+                        span { class: "bp-forward-key", "→ Forward: features become a prediction" }
+                        span { class: "bp-backward-key", "← Backward: gradients return to earlier layers" }
                     }
-                    div { class: "gradient-track grad-skip",
-                        span { "direct skip" }
-                        div { class: "grad-box direct-box", "identity" }
+                    div { class: "bp-forward-row",
+                        div { class: "bp-flow-node bp-feature-node bg-muted border border-border", span { "EARLIER FEATURES" } strong { "x" } }
+                        div { class: "bp-forward-arrow", span { "→" } i {} }
+                        div { class: "bp-residual-block bg-background border border-primary",
+                            div { class: "bp-block-title", span { "RESIDUAL BLOCK" } strong { "preserve x and learn F(x)" } }
+                            div { class: "bp-forward-branches",
+                                div { class: "bp-forward-branch bg-card border border-border", span { "LEARNED PATH" } strong { "Conv 1 → Conv 2" } small { "produces F(x)" } }
+                                div { class: "bp-forward-branch bg-card border border-border", span { "IDENTITY SKIP" } strong { "carry x" } small { "bypasses the convolutions" } }
+                            }
+                            div { class: "bp-add-result bg-primary/10 border border-primary", strong { "y = x + F(x)" } small { "the two values add element by element" } }
+                        }
+                        div { class: "bp-forward-arrow", span { "→" } i {} }
+                        div { class: "bp-flow-node bp-prediction-node bg-muted border border-border", span { "CLASSIFIER" } strong { "scores" } small { "cat · dog · bird" } }
+                        div { class: "bp-forward-arrow", span { "→" } i {} }
+                        div { class: "bp-flow-node bp-loss-node bg-muted border border-border", span { "COMPARE TO TARGET" } strong { "Loss L" } small { "prediction error" } }
                     }
-                    div { class: "gradient-merge", }
-                    div { class: "gradient-node grad-input", "earlier features" }
-                }
-                div { class: "resnet-callout",
-                    strong { "At addition: gradient splits." }
-                    span { "This is a direct path through the sum, not a guarantee that every gradient is unchanged across the whole network." }
+                    div { class: "bp-loss-return",
+                        span { "Loss sends its gradient back into the network" }
+                        b { "↓" }
+                    }
+                    div { class: "bp-backward-label text-primary", "BACKPROPAGATION · FOLLOW THE ARROWS LEFT" }
+                    div { class: "bp-feedback-row",
+                        div { class: "bp-feedback-node bp-loss-gradient bg-muted border border-border", span { "FROM LOSS" } strong { "gradient arrives" } small { "how should the prediction change?" } }
+                        div { class: "bp-feedback-arrow", span { "←" } i {} }
+                        div { class: "bp-feedback-node bp-gradient-routes bg-background border border-primary",
+                            span { "AT THE RESIDUAL ADDITION" }
+                            strong { "the gradient takes both routes" }
+                            div { class: "bp-gradient-route bg-card border border-border",
+                                b { "Learned path" }
+                                i { "←" }
+                                span { "passes backward through Conv 2 and Conv 1" }
+                                small { "also computes gradients that update those filters" }
+                            }
+                            div { class: "bp-gradient-route bg-card border border-border",
+                                b { "Identity skip" }
+                                i { "←" }
+                                span { "carries a direct gradient back to x" }
+                            }
+                            div { class: "bp-gradient-merge bg-muted", "Both contributions meet at x" }
+                        }
+                        div { class: "bp-feedback-arrow", span { "←" } i {} }
+                        div { class: "bp-feedback-node bp-earlier-gradient bg-muted border border-border", span { "EARLIER LAYER" } strong { "x receives the combined gradient" } small { "that gradient continues farther backward" } }
+                    }
+                    div { class: "bp-optimizer-note border border-border bg-muted",
+                        strong { "The loop repeats." }
+                        span { "Gradients travel back through the same connections used in the forward pass. After gradients are collected, the optimizer adjusts the learned convolution filters; the next forward pass uses those updated weights." }
+                    }
                 }
             }
 
@@ -161,7 +197,150 @@ pub fn ImageClassificationPage() -> Element {
                     h2 { "Features become class scores." }
                     p { "ResNet-18 repeatedly reduces spatial size while increasing feature channels. Global average pooling summarizes each channel; a linear layer scores each class." }
                 }
-                div { class: "classifier-flow",
+                div { id: "classifier-demo", class: "classifier-demo rounded-xl border border-border bg-card text-card-foreground",
+                    div { class: "classifier-demo-heading",
+                        div { span { "ILLUSTRATIVE FORWARD PASS" } h3 { "Watch an image become class probabilities." } }
+                        p { "Choose a photo, then play the flow. Filtered panels are visual stand-ins for feature maps; the probabilities are a softmax simulation, not predictions from a trained network." }
+                    }
+                    div { class: "classifier-demo-controls",
+                        div { class: "classifier-animal-picker", role: "group", aria_label: "Choose an image for the classifier simulation",
+                            button { class: "classifier-animal selected bg-primary text-primary-foreground", r#type: "button", "data-cd-animal": "cat", aria_pressed: "true", "Cat" }
+                            button { class: "classifier-animal bg-background text-foreground border-border", r#type: "button", "data-cd-animal": "dog", aria_pressed: "false", "Dog" }
+                            button { class: "classifier-animal bg-background text-foreground border-border", r#type: "button", "data-cd-animal": "bird", aria_pressed: "false", "Bird" }
+                        }
+                        div { class: "classifier-playback",
+                            button { class: "classifier-play bg-primary text-primary-foreground", r#type: "button", "data-cd-play": "true", "Play forward pass" }
+                            button { class: "classifier-pause bg-secondary text-secondary-foreground", r#type: "button", "data-cd-pause": "true", disabled: true, "Pause" }
+                            button { class: "classifier-next bg-background text-foreground border-border", r#type: "button", "data-cd-next": "true", "Next step" }
+                            label { class: "classifier-delay-label text-muted-foreground", "Step delay",
+                                input { "data-cd-delay": "true", r#type: "range", min: "300", max: "2400", step: "100", value: "1200", aria_label: "Delay between forward pass steps" }
+                                output { "data-cd-delay-value": "true", "1.2 s" }
+                            }
+                        }
+                    }
+                    div { class: "classifier-demo-status text-muted-foreground", role: "status", "Cat photo selected · illustrative feature transformations and scores." }
+                    div { class: "classifier-progress text-muted-foreground", role: "status", "Choose Play forward pass; each step will pause for the selected delay." }
+                    div { class: "classifier-layer-flow",
+                        figure { class: "classifier-layer bg-background border border-border", "data-cd-step": "0",
+                            figcaption { span { "1 · INPUT" } strong { "x" } small { "RGB pixels" } }
+                            div { class: "classifier-image-frame", img { class: "cd-photo", "data-cd-image": "true", src: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?auto=format&fit=crop&w=480&q=75", alt: "Tabby cat input for the classifier simulation", loading: "lazy" } }
+                        }
+                        div { class: "classifier-flow-arrow", "→" }
+                        figure { class: "classifier-layer bg-background border border-border", "data-cd-step": "1",
+                            figcaption { span { "2 · CONV + BN + ReLU" } strong { "early features" } small { "edges and textures" } }
+                            div { class: "classifier-image-frame", img { class: "cd-photo cd-feature-early", "data-cd-image": "true", src: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?auto=format&fit=crop&w=480&q=75", alt: "Illustrative early edge and texture response", loading: "lazy" } }
+                        }
+                        div { class: "classifier-flow-arrow", "→" }
+                        figure { class: "classifier-layer bg-background border border-border", "data-cd-step": "2",
+                            figcaption { span { "3 · CONV + BN" } strong { "learned update F(x)" } small { "patterns combine into a correction" } }
+                            div { class: "classifier-image-frame", img { class: "cd-photo cd-feature-deep", "data-cd-image": "true", src: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?auto=format&fit=crop&w=480&q=75", alt: "Illustrative deeper feature response representing F of x", loading: "lazy" } }
+                        }
+                        div { class: "classifier-flow-arrow", "→" }
+                        figure { class: "classifier-layer sum-layer bg-primary/10 border border-primary", "data-cd-step": "3",
+                            figcaption { span { "4 · RESIDUAL ADD" } strong { "x + F(x)" } small { "preserve input + add update" } }
+                            div { class: "classifier-image-frame sum-frame",
+                                img { class: "cd-photo sum-base", "data-cd-image": "true", src: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?auto=format&fit=crop&w=480&q=75", alt: "Input image carried by the identity skip", loading: "lazy" }
+                                img { class: "cd-photo sum-overlay cd-feature-early", "data-cd-image": "true", src: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?auto=format&fit=crop&w=480&q=75", alt: "Translucent illustrative learned correction over the input", loading: "lazy" }
+                            }
+                        }
+                    }
+                    p { class: "classifier-demo-note text-muted-foreground", "Illustration only: filters and the translucent correction are symbolic, not trained feature maps. A real ResNet adds tensors element by element, then applies the block’s final ReLU." }
+                    div { class: "classifier-head-label", span { "AFTER MANY RESIDUAL BLOCKS" } strong { "Classifier head" } }
+                    div { class: "classifier-head-flow",
+                        div { class: "classifier-head-card bg-background border border-border", "data-cd-step": "4",
+                            span { "GLOBAL AVERAGE POOL" } strong { "one mean per channel" }
+                            div { class: "cd-channel-bars", for i in 0..12 { i { key: "gap-{i}" } } }
+                            small { "spatial maps → feature vector" }
+                        }
+                        div { class: "classifier-flow-arrow", "→" }
+                        div { class: "classifier-head-card bg-background border border-border", "data-cd-step": "5",
+                            span { "LINEAR LAYER · SCORES" } strong { "logits (raw scores)" }
+                            div { class: "cd-output-rows",
+                                div { span { "Cat" } strong { "data-cd-logit": "cat", "…" } }
+                                div { span { "Dog" } strong { "data-cd-logit": "dog", "…" } }
+                                div { span { "Bird" } strong { "data-cd-logit": "bird", "…" } }
+                            }
+                        }
+                        div { class: "classifier-flow-arrow", "→" }
+                        div { class: "classifier-head-card probability-card bg-background border border-border", "data-cd-step": "6",
+                            span { "SOFTMAX · PROBABILITIES" } strong { "scores become shares" }
+                            div { class: "cd-probability-rows",
+                                div { span { "Cat" } div { class: "cd-prob-track bg-muted", i { "data-cd-prob": "cat", style: "width: 0%" } } strong { "data-cd-percent": "cat", "—" } }
+                                div { span { "Dog" } div { class: "cd-prob-track bg-muted", i { "data-cd-prob": "dog", style: "width: 0%" } } strong { "data-cd-percent": "dog", "—" } }
+                                div { span { "Bird" } div { class: "cd-prob-track bg-muted", i { "data-cd-prob": "bird", style: "width: 0%" } } strong { "data-cd-percent": "bird", "—" } }
+                            }
+                        }
+                    }
+                    p { class: "classifier-demo-note text-muted-foreground", "Global average pooling reduces each channel to one number. The linear layer makes one score per class. Softmax normalizes those scores so the probabilities sum to 100%." }
+                    div { class: "classifier-numeric-demo bg-muted border border-border",
+                        div { class: "classifier-numeric-heading",
+                            span { "SMALL NUMERICAL EXAMPLE" }
+                            h4 { "Numbers from the selected photo → probabilities" }
+                            p { "We sample four image regions into a 2 × 2 × 3 RGB toy tensor. For this example, F(x) = 0.18 × (x − channel mean) + [0.02, −0.01, +0.01]; then y = clamp(x + F(x), 0, 1). The classifier weights are illustrative." }
+                        }
+                        div { class: "cd-matrix-grid",
+                            div { class: "cd-matrix-card bg-background border border-border",
+                                strong { "Input x" } small { "2 × 2 positions · RGB in [0, 1]" }
+                                div { class: "cd-matrix",
+                                    for cell in 0..4 { div { class: "cd-matrix-cell bg-card border border-border", small { "cell {cell + 1}" } span { "data-cd-x": "{cell}", "loading…" } } }
+                                }
+                            }
+                            div { class: "cd-matrix-card bg-background border border-border",
+                                strong { "Residual F(x)" } small { "signed toy correction per position" }
+                                div { class: "cd-matrix",
+                                    for cell in 0..4 { div { class: "cd-matrix-cell bg-card border border-border", small { "cell {cell + 1}" } span { "data-cd-fx": "{cell}", "…" } } }
+                                }
+                            }
+                            div { class: "cd-matrix-card cd-sum-matrix bg-primary/10 border border-primary",
+                                strong { "Sum y = clamp(x + F(x))" } small { "add matching values, element by element" }
+                                div { class: "cd-matrix",
+                                    for cell in 0..4 { div { class: "cd-matrix-cell bg-card border border-border", small { "cell {cell + 1}" } span { "data-cd-y": "{cell}", "…" } } }
+                                }
+                            }
+                        }
+                        div { class: "cd-math-flow",
+                            div { class: "cd-math-card bg-background border border-border",
+                                span { "1 · GLOBAL AVERAGE POOL" }
+                                strong { "Average each channel across 4 positions" }
+                                div { class: "cd-gap-equations",
+                                    div { span { "R" } code { "data-cd-gap-formula": "r", "(y₁R + y₂R + y₃R + y₄R) / 4 = …" } }
+                                    div { span { "G" } code { "data-cd-gap-formula": "g", "(y₁G + y₂G + y₃G + y₄G) / 4 = …" } }
+                                    div { span { "B" } code { "data-cd-gap-formula": "b", "(y₁B + y₂B + y₃B + y₄B) / 4 = …" } }
+                                }
+                                small { "pooled vector p = [R " code { "data-cd-pool": "r", "…" } ", G " code { "data-cd-pool": "g", "…" } ", B " code { "data-cd-pool": "b", "…" } "]" }
+                            }
+                            div { class: "cd-math-card bg-background border border-border",
+                                span { "2 · LINEAR CLASSIFIER" }
+                                strong { "Scores z = Wp + b" }
+                                div { class: "cd-weight-equations",
+                                    small { "Cat: 8R − 4G − 4B" }
+                                    small { "Dog: −4R + 8G − 4B" }
+                                    small { "Bird: −4R − 4G + 8B" }
+                                    small { "Toy bias b = [0, 0, 0]" }
+                                }
+                                div { class: "cd-math-logits",
+                                    div { span { "Cat" } code { "data-cd-number-logit": "cat", "…" } }
+                                    div { span { "Dog" } code { "data-cd-number-logit": "dog", "…" } }
+                                    div { span { "Bird" } code { "data-cd-number-logit": "bird", "…" } }
+                                }
+                            }
+                            div { class: "cd-math-card bg-background border border-border",
+                                span { "3 · SOFTMAX" }
+                                strong { "Turn scores into probabilities" }
+                                code { class: "cd-softmax-formula", "P(class) = exp(score) / Σ exp(all scores)" }
+                                div { class: "cd-math-probs",
+                                    div { span { "Cat" } strong { "data-cd-math-prob": "cat", "…" } }
+                                    div { span { "Dog" } strong { "data-cd-math-prob": "dog", "…" } }
+                                    div { span { "Bird" } strong { "data-cd-math-prob": "bird", "…" } }
+                                }
+                            }
+                        }
+                        p { class: "classifier-demo-note text-muted-foreground", "This uses real average RGB values sampled from the photo, but the residual correction and classifier weights are toy values for teaching. A trained ResNet pools learned feature channels, not raw RGB." }
+                        div { class: "classifier-pixel-status text-muted-foreground", role: "status", "Loading image pixels for this example…" }
+                    }
+                    a { class: "classifier-demo-credit text-muted-foreground", href: "https://unsplash.com/license", target: "_blank", rel: "noreferrer", "Sample photos · Unsplash License" }
+                }
+                div { class: "classifier-flow hidden",
                     div { class: "stage-card stage-image",
                         span { "PHOTO" }
                         div { class: "photo-art", div { class: "sun", } div { class: "mountain", } div { class: "cat-shape", } }
@@ -192,14 +371,14 @@ pub fn ImageClassificationPage() -> Element {
                         small { "logits · highest wins" }
                     }
                 }
-                div { class: "stage-shapes",
+                div { class: "stage-shapes hidden",
                     span { "56×56×64" } span { "→" } span { "28×28×128" } span { "→" } span { "14×14×256" } span { "→" } span { "7×7×512" }
                 }
                 div { class: "resnet-callout",
                     strong { "Logit is raw class score." }
                     span { "Softmax can convert logits to probabilities. For single-label classification, highest logit and highest softmax probability give same winning class." }
                 }
-                div { class: "class-example-strip",
+                div { class: "class-example-strip hidden",
                     figure { class: "class-example-card",
                         svg { view_box: "0 0 200 120", role: "img",
                             title { "Illustration of a cat in a garden" }
